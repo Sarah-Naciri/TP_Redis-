@@ -2,6 +2,7 @@ const express = require('express');
 const router = express.Router();
 const { getDB } = require('../config/mongodb');
 const { redisClient } = require('../config/redis');
+const cacheProducts = require('../middleware/cache');
 
 // Seed products
 router.get('/seed/products', async (req, res) => {
@@ -50,6 +51,59 @@ router.get('/seed/products', async (req, res) => {
     } catch (error) {
         console.error(error);
         res.status(500).json({ error: 'Failed to seed products' });
+    }
+});
+
+// Get products with pagination and Redis cache
+router.get('/products', cacheProducts, async (req, res, next) => {
+    try {
+        // 1. Récupérer les paramètres
+        const limit = Number(req.query.limit ?? 10);
+        const skip = Number(req.query.skip ?? 0);
+
+        // 2. Vérifier les paramètres
+        if (
+            !Number.isInteger(limit) ||
+            !Number.isInteger(skip) ||
+            limit < 1 ||
+            limit > 100 ||
+            skip < 0
+        ) {
+            return res.status(400).json({
+                error: 'Invalid limit or skip'
+            });
+        }
+
+        // 3. Récupérer les produits depuis MongoDB
+        const db = getDB();
+
+        const products = await db.collection('products')
+            .find({})
+            .skip(skip)
+            .limit(limit)
+            .toArray();
+
+        // 4. Enregistrer les produits dans Redis
+        await redisClient.setEx(
+            res.locals.cacheKey,
+            60,
+            JSON.stringify(products)
+        );
+
+        // 5. Calculer la durée
+        const duration = (
+            performance.now() - res.locals.startTime
+        ).toFixed(2);
+
+        // 6. Retourner la réponse
+        res.json({
+            products,
+            cache: 'MISS',
+            duration: `${duration} ms`
+        });
+
+    } catch (error) {
+        next(error);
     }
 });
 
