@@ -1,39 +1,29 @@
 const { redisClient } = require('../config/redis');
 
-async function cacheProducts(req, res, next) {
+async function cacheMiddleware(req, res, next) {
     try {
-        // On commence à mesurer la durée
-        const start = performance.now();
+        req.startTime = Date.now();
 
-        // La clé dépend de l'URL complète
-        const cacheKey = `products:${req.originalUrl}`;
+        // Vérifier le cache uniquement pour les URLs commençant par /products
+        if (!req.originalUrl.startsWith('/products')) {
+            return next();
+        }
 
-        // Vérifier si les données existent dans Redis
-        const cachedData = await redisClient.get(cacheKey);
+        const cachedData = await redisClient.get(req.originalUrl);
 
         if (cachedData) {
-            const duration = (
-                performance.now() - start
-            ).toFixed(2);
-
             return res.json({
                 products: JSON.parse(cachedData),
                 cache: 'HIT',
-                duration: `${duration} ms`
+                duration: `${Date.now() - req.startTime} ms`
             });
         }
 
-        // Si les données ne sont pas dans Redis
-        // On continue vers le contrôleur
-        res.locals.startTime = start;
-        res.locals.cacheKey = cacheKey;
-        res.locals.cacheStatus = 'MISS';
-
         next();
-
-    } catch (error) {
-        next(error);
+    } catch (err) {
+        console.log('Erreur cache :', err);
+        next();
     }
 }
 
-module.exports = cacheProducts;
+module.exports = cacheMiddleware;
